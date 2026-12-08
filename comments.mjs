@@ -13,6 +13,7 @@ export async function directory() {
 
 export const agentAuthorId = (name) => "agent:" + String(name).replace(/:/g, " ").trim().slice(0, 40)
 export function authorName(id, dir) {
+	if (typeof id !== "string") return "unknown"
 	if (dir.has(id)) return dir.get(id)
 	if (!id.startsWith("agent:")) return "unknown"
 	const rest = id.slice(6), split = rest.lastIndexOf(":")

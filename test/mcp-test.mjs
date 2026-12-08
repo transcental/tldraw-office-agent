@@ -152,6 +152,32 @@ const rm = await ops([{ op: "remove", targets: ["t-u1", "t-u2", "t-u3"] }])
 	check("remove deletes the agent's own shapes", res(rm, 0).ok && rm.json.synced && r.json?.matched === 0, rm.text)
 }
 
+// frames and locks (planted directly: apply_ops cannot make frames)
+{
+	const b = await openBoard(TEST), page = b.store.allRecords().find((r) => r.typeName === "page")
+	const geo = (id, extra) => ({ id, typeName: "shape", type: "geo", rotation: 0, isLocked: false, opacity: 1, meta: {}, props: { w: 120, h: 60, geo: "rectangle", dash: "draw", growY: 0, url: "", scale: 1, flipX: false, flipY: false, color: "black", labelColor: "black", fill: "none", size: "m", font: "draw", align: "middle", verticalAlign: "middle", richText: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: extra.text }] }] } }, ...extra, text: undefined })
+	b.store.put([
+		{ id: "shape:test-frame", typeName: "shape", type: "frame", x: 5000, y: 0, rotation: 0, isLocked: false, opacity: 1, parentId: page.id, index: "a1V", meta: { createdBy: cfg.agentName }, props: { w: 400, h: 300, name: "Test frame", color: "black" } },
+		{ ...geo("shape:test-inframe", { text: "In the frame" }), x: 20, y: 40, parentId: "shape:test-frame", index: "a1" },
+		{ ...geo("shape:test-locked", { text: "Locked box" }), x: 5600, y: 0, parentId: page.id, index: "a1W", isLocked: true },
+	].map(({ text, ...r }) => r))
+	await sleep(1500); b.close()
+}
+const fr = await ops([
+	{ op: "resize", target: "test-frame", h: 360 },
+	{ op: "remove", targets: ["test-frame"] },
+	{ op: "restyle", targets: ["test-locked"], color: "red" },
+	{ op: "place", subject: "test-inframe", at: { x: 5000, y: 600 } },
+])
+check("resize a frame", res(fr, 0).ok && Math.abs(B(fr, 0).h - 360) < 1, JSON.stringify(res(fr, 0)))
+check("removing the agent's frame is refused while it holds someone else's shape", !res(fr, 1).ok && /test-inframe/.test(res(fr, 1).error), JSON.stringify(res(fr, 1)))
+check("a locked shape is not changed, and the op says why", !res(fr, 2).ok && /locked/.test(res(fr, 2).error), JSON.stringify(res(fr, 2)))
+{
+	const b = await openBoard(TEST), moved = b.store.get("shape:test-inframe"); b.close()
+	check("a shape placed outside its frame leaves the frame", res(fr, 3).ok && moved?.parentId?.startsWith("page:") && Math.abs(moved.x - 5000) < 1, JSON.stringify(moved && { parentId: moved.parentId, x: moved.x }))
+}
+const frDel = await call("delete_shapes", { board: TEST, shapeIds: ["shape:test-frame"] }); check("delete_shapes on the (now empty) agent frame works", !frDel.err, frDel.text)
+
 // ---- presence: get_board_users, get_user_state, {selected: true} --------------------------------------------------
 const nobody = await call("get_user_state", { board: TEST }); check("get_user_state with nobody on the board says so", nobody.err && /nobody/.test(nobody.text), nobody.text)
 {
@@ -245,5 +271,5 @@ if (nb.json?.boardId) {
 }
 
 // tidy the planted shape (not the agent's, so the tools cannot remove it)
-{ const b = await openBoard(TEST); b.store.remove([foreign]); await sleep(1500); b.close() }
+{ const b = await openBoard(TEST); b.store.remove([foreign, "shape:test-inframe", "shape:test-locked"]); await sleep(1500); b.close() }
 await c.close(); console.log(failed ? `${failed} FAILED, ${passed} passed` : `all ${passed} passed`); process.exit(failed ? 1 : 0)

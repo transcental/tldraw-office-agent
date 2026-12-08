@@ -21,6 +21,10 @@ async function ensureBrowser() {
 	const lib = cfg.browser?.libraryPath ? expand(cfg.browser.libraryPath) : null
 	browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"], env: { ...process.env, ...(lib ? { LD_LIBRARY_PATH: lib + (process.env.LD_LIBRARY_PATH ? ":" + process.env.LD_LIBRARY_PATH : "") } : {}) } })
 	context = await browser.newContext({ extraHTTPHeaders: { authorization: "Bearer " + cfg.token }, viewport: { width: 1600, height: 1000 }, colorScheme: "light" })
+	// The token rides on every request (extraHTTPHeaders), so the page may only talk to the server itself: an image or
+	// embed on a board pointing elsewhere must not receive the token, nor make this machine fetch internal addresses.
+	const origin = new URL(cfg.url).origin
+	await context.route((u) => u.origin !== origin, (route) => route.abort("blockedbyclient"))
 	await context.addInitScript(({ id, name }) => {
 		const key = "tldraw:userPreferences"
 		let cur = {}; try { cur = JSON.parse(localStorage.getItem(key) ?? "{}") ?? {} } catch {}

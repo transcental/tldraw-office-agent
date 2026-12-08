@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { lookup as dnsLookup } from "node:dns"
 import { request } from "node:https"
 import { BlockList, isIP } from "node:net"
+import { networkInterfaces } from "node:os"
 import { httpFetch, openBoard, pagesOf, shapes, confirm } from "./lib.mjs"
 const { getIndexAbove } = await import("@tldraw/utils")
 
@@ -14,7 +15,9 @@ const MAX_NATURAL_W = 1000
 // itself, the local network or the tailnet.
 const blocked = new BlockList()
 for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) blocked.addSubnet(net, bits, "ipv4")
-for (const [net, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96], ["2001:db8::", 32]]) blocked.addSubnet(net, bits, "ipv6")
+for (const [net, bits] of [["::", 96], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8], ["64:ff9b::", 96], ["2001:db8::", 32]]) blocked.addSubnet(net, bits, "ipv6")
+// and this machine's own addresses, public ones included
+for (const list of Object.values(networkInterfaces())) for (const a of list ?? []) blocked.addAddress(a.address.replace(/%.*$/, ""), a.family === "IPv6" || a.family === 6 ? "ipv6" : "ipv4")
 function isBlocked(addr) {
 	const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(addr)
 	if (m) return blocked.check(m[1], "ipv4")
@@ -24,6 +27,7 @@ function isBlocked(addr) {
 function safeLookup(host, opts, cb) {
 	dnsLookup(host, { ...opts, all: true }, (err, list) => {
 		if (err) return cb(err)
+		if (!list?.length) return cb(Object.assign(new Error(`${host} has no address`), { code: "ENOTFOUND" }))
 		const bad = list.find((a) => isBlocked(a.address))
 		if (bad) return cb(Object.assign(new Error(`refusing ${host}: it resolves to a private or local address (${bad.address})`), { code: "EBLOCKED" }))
 		if (opts?.all) cb(null, list); else cb(null, list[0].address, list[0].family)
@@ -33,7 +37,10 @@ function safeLookup(host, opts, cb) {
 function getOnce(url) {
 	return new Promise((resolve, reject) => {
 		const req = request(url, { method: "GET", lookup: safeLookup, timeout: 20000, headers: { "user-agent": "tldraw-office-agent", accept: "image/*" } }, (res) => {
-			if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { res.resume(); return resolve({ redirect: new URL(res.headers.location, url).toString() }) }
+			if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+				res.resume()
+				try { return resolve({ redirect: new URL(res.headers.location, url).toString() }) } catch { return reject(new Error("the url redirected to an invalid address")) }
+			}
 			if (res.statusCode !== 200) { res.resume(); return reject(new Error(`the url answered ${res.statusCode}`)) }
 			if (Number(res.headers["content-length"] ?? 0) > MAX_BYTES) { res.destroy(); return reject(new Error("the image is larger than 10 MB")) }
 			const chunks = []; let n = 0
@@ -42,6 +49,8 @@ function getOnce(url) {
 			res.on("error", reject)
 		})
 		req.on("timeout", () => req.destroy(new Error("the url took too long to answer")))
+		const deadline = setTimeout(() => req.destroy(new Error("the download took longer than 60 s")), 60000)   // the timeout above is only for silence
+		req.on("close", () => clearTimeout(deadline))
 		req.on("error", reject)
 		req.end()
 	})
@@ -89,10 +98,11 @@ export async function addImage(boardId, { url, data, name, x, y, w, altText, pag
 	if (bytes.length > MAX_BYTES) throw new Error("the image is larger than 10 MB")
 	const info = sniff(bytes)
 	if (!info || !info.w || !info.h) throw new Error("not a PNG, JPEG, GIF or WebP image")
+	let fileName = name ?? "image"
+	if (name === undefined && url !== undefined) try { fileName = decodeURIComponent(new URL(url).pathname.split("/").pop() || "image") } catch {}
 	const sha = createHash("sha256").update(bytes).digest("hex")
 	const up = await httpFetch(`/api/boards/${boardId}/assets/${sha}`, { method: "PUT", headers: { "content-type": info.mimeType }, body: bytes })
 	if (!up.ok) throw new Error(`the server refused the upload (${up.status}): ${(await up.text()).slice(0, 200)}`)
-	const fileName = name ?? (url ? decodeURIComponent(new URL(url).pathname.split("/").pop() || "image") : "image")
 	const W = w ?? Math.min(info.w, MAX_NATURAL_W), H = W * (info.h / info.w)
 
 	const b = await openBoard(boardId)

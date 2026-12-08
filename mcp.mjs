@@ -90,8 +90,11 @@ server.registerTool("delete_shapes", {
 	description: `Delete shapes this agent created (meta.createdBy = ${AGENT}). Anything else is refused: never remove shapes you did not make.`,
 	inputSchema: { board, shapeIds: z.array(z.string()).min(1).max(50) },
 }, ({ board: id, shapeIds }) => withBoard(id, ({ store }) => {
+	// deleting a frame or group deletes what is inside it, so those must be the agent's too
+	const kids = (pid) => store.allRecords().filter((r) => r.typeName === "shape" && r.parentId === pid).flatMap((k) => [k.id, ...kids(k.id)])
+	shapeIds = [...new Set(shapeIds.flatMap((sid) => [sid, ...kids(sid)]))]
 	const refused = shapeIds.filter((sid) => store.get(sid)?.meta?.createdBy !== AGENT)
-	if (refused.length) return fail("refused (not created by this agent, or not found): " + refused.join(", "))
+	if (refused.length) return fail("refused (not created by this agent, or not found; removing a frame or group removes what is inside it): " + refused.join(", "))
 	// also drop bindings to and from them (the editor does this itself; a raw store edit must do it by hand)
 	const gone = new Set(shapeIds), bindings = store.allRecords().filter((r) => r.typeName === "binding" && (gone.has(r.fromId) || gone.has(r.toId))).map((r) => r.id)
 	store.remove([...shapeIds, ...bindings]); return text({ deleted: shapeIds, ...(bindings.length ? { unbound: bindings.length } : {}) })
@@ -247,9 +250,15 @@ Put a card's words in the box's own text, not in labels laid over it. Keep shape
 	if (seen) return fail(`batch ${batchKey} started at ${new Date(seen.at).toISOString()} but did not report back (the server process stopped). Check the board with get_page_info before sending these ops again under a new batchKey.`)
 	if (batchKey !== undefined) { (st.batches[id] ??= {})[batchKey] = { at: Date.now() }; saveState(st) }
 	const prior = runId !== undefined ? st.runs[id]?.[runId]?.created ?? [] : []
-	const r = await withBoardPage(id, (p) => p.evaluate((args) => window.__agentOps.apply(args), { ops, page: page ?? null, created: prior, agent: AGENT, allowRemoveAny: cfg.allowRemoveAny }))
+	let r
+	try { r = await withBoardPage(id, (p) => p.evaluate((args) => window.__agentOps.apply(args), { ops, page: page ?? null, created: prior, agent: AGENT, allowRemoveAny: cfg.allowRemoveAny })) }
+	catch (e) {
+		// nothing ran (the page did not load, or `page` is wrong): the batchKey may be used again
+		if (batchKey !== undefined) { const s3 = loadState(); delete s3.batches?.[id]?.[batchKey]; saveState(s3) }
+		throw e
+	}
 	const removed = r.results.filter((x) => x.ok && x.removed).flatMap((x) => x.removed)
-	const synced = await confirm(id, r.made.filter((sid) => !removed.includes(sid)), removed)
+	const synced = await confirm(id, r.made.filter((sid) => !removed.includes(sid)), removed).catch(() => false)
 	const failed = r.results.filter((x) => !x.ok).length
 	const result = { pageId: r.pageId, ok: r.results.length - failed, failed, results: r.results, created: r.made, synced, ...(runId !== undefined ? { runId } : {}) }
 	const st2 = loadState(); st2.runs ??= {}; st2.batches ??= {}

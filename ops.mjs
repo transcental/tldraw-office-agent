@@ -74,12 +74,13 @@ export async function installOpsLib() {
 		return best[0].id
 	}
 	function created(which, ctx) {
-		const live = ctx.created.filter((i) => ed.getShape(i))
-		if (which === "all") return live
+		const here = (i) => ed.getShape(i) && ed.getAncestorPageId(ed.getShape(i)) === ctx.pageId
+		if (which === "all") return ctx.created.filter(here)
 		if (!ctx.created.length) fail("no shapes have been created in this run yet (pass the same runId to reach shapes from earlier calls)")
 		const id = which === "last" ? ctx.created[ctx.created.length - 1] : ctx.created[which]
 		if (!id) fail(`{created: ${which}} is out of range: this run has created ${ctx.created.length} shapes`)
 		if (!ed.getShape(id)) fail(`{created: ${which}} (${id}) no longer exists`)
+		if (!here(id)) fail(`{created: ${which}} (${id}) is on another page`)
 		return [id]
 	}
 	function selected(ctx) {
@@ -109,6 +110,8 @@ export async function installOpsLib() {
 		if (ref && ref.created === "all") return created("all", ctx)
 		return [one(ref, ctx, { what }).id]
 	}
+
+	const unlocked = (id) => { if (ed.getShape(id).isLocked) fail(`${id}${quote(ed.getShape(id))} is locked: unlock it in the editor first`); return id }
 
 	// ---- styles ---------------------------------------------------------------------------------------------------
 	const defaults = (type) => ed.getShapeUtil(type).getDefaultProps()
@@ -159,6 +162,13 @@ export async function installOpsLib() {
 		const local = ed.getPointInParentSpace(s, dest)
 		ed.updateShape({ id, type: s.type, x: local.x, y: local.y })
 	}
+	// A shape moved out of the frame it belongs to would be clipped out of view: give it to the page instead
+	// (the editor does the same when a shape is dragged out).
+	function leaveFrameIfOutside(id) {
+		const s = ed.getShape(id)
+		if (!String(s.parentId).startsWith("shape:") || ed.getShape(s.parentId)?.type !== "frame") return
+		if (!collide(bounds(id), bounds(s.parentId))) ed.reparentShapes([id], ed.getAncestorPageId(s))
+	}
 	function relPos(w, h, T, relation, gap, align) {
 		const ax = align === "start" ? T.x : align === "end" ? T.x + T.w - w : T.x + (T.w - w) / 2
 		const ay = align === "start" ? T.y : align === "end" ? T.y + T.h - h : T.y + (T.h - h) / 2
@@ -203,14 +213,16 @@ export async function installOpsLib() {
 	}
 	// Put a shape at `at` or next to `target`; returns an "adjusted" note.
 	function position(ctx, id, f) {
-		if (f.at) { moveTo(id, f.at); return null }
+		if (f.at) { moveTo(id, f.at); leaveFrameIfOutside(id); return null }
 		if (f.target === undefined) return null
 		const { id: tid } = one(f.target, ctx)
 		const relation = f.relation ?? "below", gap = f.gap ?? (relation === "inside" ? INSIDE_PAD : GAP)
 		const T = bounds(tid), b = bounds(id)
-		if (relation === "inside") { const t = ed.getShape(tid); if (t.type === "frame" && ed.getShape(id).parentId !== tid) ed.reparentShapes([id], tid) }
+		if (relation === "inside") { const t = ed.getShape(tid); if (t.type === "frame" && ed.getShape(id).parentId !== tid) { if (ed.getAncestorPageId(t) !== ctx.pageId) fail("target is on another page"); ed.reparentShapes([id], tid) } }
 		moveTo(id, relPos(b.w, b.h, T, relation, gap, f.align ?? "center"))
-		return avoid(ctx, id, relation, gap, relation === "inside" ? [tid, ...ancestors(tid)] : [])
+		const note = avoid(ctx, id, relation, gap, relation === "inside" ? [tid, ...ancestors(tid)] : [])
+		leaveFrameIfOutside(id)
+		return note
 	}
 	const meta = (ctx) => ({ createdBy: ctx.agent })
 	function newId(ctx, want) {
@@ -248,13 +260,13 @@ export async function installOpsLib() {
 	function setSize(id, w, h, ignored) {
 		const s = ed.getShape(id)
 		if (w === undefined && h === undefined) return
-		if (s.type === "geo" || s.type === "frame") { ed.updateShape({ id, type: s.type, props: { ...(w !== undefined ? { w } : {}), ...(h !== undefined ? { h, growY: 0 } : {}) } }); regrow(id); return }
+		if (s.type === "geo" || s.type === "frame") { ed.updateShape({ id, type: s.type, props: { ...(w !== undefined ? { w } : {}), ...(h !== undefined ? { h, ...(s.type === "geo" ? { growY: 0 } : {}) } : {}) } }); regrow(id); return }
 		if (s.type === "text") { if (w !== undefined) ed.updateShape({ id, type: "text", props: { autoSize: false, w } }); if (h !== undefined) ignored.push("h (text shapes size to their text)"); return }
 		const b = bounds(id)
 		ed.resizeShape(id, { x: w !== undefined ? w / b.w : 1, y: h !== undefined ? h / b.h : 1 }, { scaleOrigin: { x: b.x, y: b.y } })
 	}
 	function opPlace(f, ctx) {
-		const { id } = one(f.subject, ctx, { what: "subject" }), s = ed.getShape(id), ignored = []
+		const id = unlocked(one(f.subject, ctx, { what: "subject" }).id), s = ed.getShape(id), ignored = []
 		const props = styleProps(s.type, f, ignored)
 		if (f.text !== undefined) { if ("richText" in s.props) props.richText = toRichText(f.text); else if (s.type === "frame") props.name = f.text; else ignored.push(`text (a ${s.type} shape has no text)`) }
 		if (Object.keys(props).length) ed.updateShape({ id, type: s.type, props })
@@ -274,6 +286,8 @@ export async function installOpsLib() {
 		if (idWanted !== undefined && ed.getShape(sid(idWanted))) {
 			const old = ed.getShape(sid(idWanted))
 			if (old.type !== "arrow") fail(`id ${idWanted} belongs to a ${old.type} shape, not an arrow`)
+			if (ed.getAncestorPageId(old) !== ctx.pageId) fail(`arrow ${old.id} is on another page`)
+			unlocked(old.id)
 			if (!ctx.allowRemoveAny && old.meta?.createdBy !== ctx.agent) fail(`arrow ${old.id} was not made by this agent, so it cannot be replaced`)
 			ed.deleteShapes([old.id]); id = old.id
 		} else id = newId(ctx, idWanted)
@@ -314,7 +328,7 @@ export async function installOpsLib() {
 		return { id, side, bounds: box(bounds(id)), ...(arrow ? { arrow } : {}), ...(ignored.length ? { ignored } : {}), ...warn(overlapWarnings(ctx, id)) }
 	}
 	function opRename(f, ctx) {
-		const { id } = one(f.target, ctx), s = ed.getShape(id), notes = []
+		const id = unlocked(one(f.target, ctx).id), s = ed.getShape(id), notes = []
 		if (s.type === "frame") ed.updateShape({ id, type: "frame", props: { name: f.text } })
 		else if ("richText" in s.props) ed.updateShape({ id, type: s.type, props: { richText: toRichText(f.text) } })
 		else fail(`a ${s.type} shape has no text`)
@@ -333,7 +347,7 @@ export async function installOpsLib() {
 		return { id, bounds: box(bounds(id)), ...(notes.length ? { adjusted: notes.join("; ") } : {}), ...warn(overlapWarnings(ctx, id)) }
 	}
 	function opRestyle(f, ctx) {
-		const ids = many(f.targets, ctx), base = f.like !== undefined ? styleOf(ed.getShape(one(f.like, ctx, { what: "like" }).id)) : {}
+		const ids = many(f.targets, ctx).map(unlocked), base = f.like !== undefined ? styleOf(ed.getShape(one(f.like, ctx, { what: "like" }).id)) : {}
 		const fields = { ...base }; for (const k of STYLE_KEYS) if (f[k] !== undefined) fields[k] = f[k]
 		if (!Object.keys(fields).length) fail("restyle needs a style field or `like`")
 		const ignored = []
@@ -341,7 +355,7 @@ export async function installOpsLib() {
 		return { ids, ...(ignored.length ? { ignored: [...new Set(ignored)] } : {}) }
 	}
 	function opResize(f, ctx) {
-		const { id } = one(f.target, ctx), s = ed.getShape(id), b = bounds(id), ignored = []
+		const id = unlocked(one(f.target, ctx).id), s = ed.getShape(id), b = bounds(id), ignored = []
 		let w = f.w, h = f.h
 		if (f.scale !== undefined) { w = b.w * f.scale; h = b.h * f.scale }
 		if (w === undefined && h === undefined) fail("resize needs w, h or scale")
@@ -352,9 +366,9 @@ export async function installOpsLib() {
 		return { id, bounds: box(bounds(id)), ...(ignored.length ? { ignored } : {}), ...warn(overlapWarnings(ctx, id)) }
 	}
 	function opRemove(f, ctx) {
-		const ids = many(f.targets, ctx)
-		const refused = ctx.allowRemoveAny ? [] : ids.filter((i) => ed.getShape(i).meta?.createdBy !== ctx.agent)
-		if (refused.length) fail(`refused: ${refused.map((i) => i + quote(ed.getShape(i))).join(", ")} ${refused.length === 1 ? "was" : "were"} not made by this agent (it may only remove shapes it created); nothing was removed`)
+		const ids = many(f.targets, ctx).map(unlocked)
+		const refused = ctx.allowRemoveAny ? [] : [...new Set(ids.flatMap((i) => [i, ...descendants(i)]))].filter((i) => ed.getShape(i).meta?.createdBy !== ctx.agent)
+		if (refused.length) fail(`refused: ${refused.map((i) => i + quote(ed.getShape(i))).join(", ")} ${refused.length === 1 ? "was" : "were"} not made by this agent (it may only remove shapes it created, and removing a frame or group removes what is inside it); nothing was removed`)
 		ed.deleteShapes(ids)
 		return { removed: ids }
 	}
@@ -362,7 +376,7 @@ export async function installOpsLib() {
 		const notArrow = (i) => !["arrow", "line"].includes(ed.getShape(i).type)   // arrows follow the shapes they join
 		const ids = many(f.targets, ctx).filter(notArrow), keep = new Set((f.keepNear ? many(f.keepNear, ctx, "keepNear") : []).filter(notArrow))
 		const maxD = f.maxDistance ?? 600, PAD = 16
-		const items = new Map(); for (const id of new Set([...ids, ...keep])) { const b = bounds(id); items.set(id, { id, b: { x: b.x, y: b.y, w: b.w, h: b.h }, o: { x: b.x, y: b.y }, fixed: keep.has(id) || !ids.includes(id) }) }
+		const items = new Map(); for (const id of new Set([...ids, ...keep])) { const b = bounds(id); items.set(id, { id, b: { x: b.x, y: b.y, w: b.w, h: b.h }, o: { x: b.x, y: b.y }, fixed: keep.has(id) || !ids.includes(id) || ed.getShape(id).isLocked }) }
 		const list = [...items.values()], related = (a, b) => ancestors(a.id).includes(b.id) || ancestors(b.id).includes(a.id)
 		for (let iter = 0; iter < 200; iter++) {
 			let any = false
@@ -385,7 +399,7 @@ export async function installOpsLib() {
 			let dx = it.b.x - it.o.x, dy = it.b.y - it.o.y; const dist = Math.hypot(dx, dy)
 			if (dist < 0.5) continue
 			if (dist > maxD) { dx *= maxD / dist; dy *= maxD / dist; clamped.push(it.id) }
-			moveTo(it.id, { x: it.o.x + dx, y: it.o.y + dy }); moved.push({ id: it.id, dx: Math.round(dx), dy: Math.round(dy) })
+			moveTo(it.id, { x: it.o.x + dx, y: it.o.y + dy }); leaveFrameIfOutside(it.id); moved.push({ id: it.id, dx: Math.round(dx), dy: Math.round(dy) })
 		}
 		const still = []
 		for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const A = list[i], B = list[j]; if (!(A.fixed && B.fixed) && !related(A, B) && collide(bounds(A.id), bounds(B.id))) still.push(A.id + " & " + B.id) }
@@ -429,11 +443,12 @@ export async function installOpsLib() {
 		} else {
 			id = newId(ctx, f.id)
 			const { id: _i, index: _x, ...rest } = structuredClone(s)
-			ed.createShape({ ...rest, id, meta: { ...s.meta, createdBy: ctx.agent } })
+			ed.createShape({ ...rest, id, isLocked: false, meta: { ...s.meta, createdBy: ctx.agent } })
 			if (s.type === "arrow") notes.push("the copy is not bound to the shapes the original connects")
 		}
 		if (f.text !== undefined) { const x = ed.getShape(id); if ("richText" in x.props) ed.updateShape({ id, type: x.type, props: { richText: toRichText(f.text) } }); else if (x.type === "frame") ed.updateShape({ id, type: "frame", props: { name: f.text } }) }
-		moveTo(id, f.at)
+		if (ed.getShape(id).isLocked) ed.updateShape({ id, type: ed.getShape(id).type, isLocked: false })
+		moveTo(id, f.at); leaveFrameIfOutside(id)
 		ctx.created.push(id); ctx.made.push(id)
 		return { id, from: src, bounds: box(bounds(id)), ...(notes.length ? { adjusted: notes.join("; ") } : {}), ...warn(overlapWarnings(ctx, id)) }
 	}

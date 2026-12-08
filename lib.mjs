@@ -41,11 +41,11 @@ export async function openBoard(boardId, { presence } = {}) {
 	const socket = new ClientWebSocketAdapter(() => `${wsBase}/connect/${boardId}?sessionId=${randomUUID()}`)
 	let client
 	await new Promise((resolve, reject) => {
-		const t = setTimeout(() => reject(new Error("timed out waiting for the board to load")), 20000)
+		const t = setTimeout(() => { client?.close?.(); socket.close?.(); reject(new Error("timed out waiting for the board to load")) }, 20000)
 		client = new TLSyncClient({
 			store, socket, presence: atom("presence", presence ?? null), presenceMode: presence ? atom("presenceMode", "full") : undefined,
 			onLoad() { clearTimeout(t); resolve() },
-			onSyncError(reason) { clearTimeout(t); reject(new Error("sync error: " + reason)) },
+			onSyncError(reason) { clearTimeout(t); client?.close?.(); socket.close?.(); reject(new Error("sync error: " + reason)) },
 		})
 	})
 	return { store, client, close() { client.close?.(); socket.close?.() } }
