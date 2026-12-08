@@ -1,0 +1,6 @@
+{
+  "url": "http://127.0.0.1:3333",
+  "tokenFile": "~/.config/office-agent/token",
+  "boards": ["REPLACE_WITH_A_BOARD_ID"],
+  "agentName": "office-agent"
+}

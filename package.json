@@ -1,0 +1,19 @@
+{
+  "name": "tldraw-office-agent",
+  "version": "0.1.0",
+  "description": "Headless agent access to tldraw office server boards: a sign-in module, a sync client and an MCP server.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": { "mcp": "node --disable-warning=ExperimentalWarning mcp.mjs", "test": "node --disable-warning=ExperimentalWarning test/mcp-test.mjs" },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@tldraw/state": "5.7.0-next.ce65b26bfd08",
+    "@tldraw/store": "5.7.0-next.ce65b26bfd08",
+    "@tldraw/sync-core": "5.7.0-next.ce65b26bfd08",
+    "@tldraw/tlschema": "5.7.0-next.ce65b26bfd08",
+    "@tldraw/utils": "5.7.0-next.ce65b26bfd08",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  }
+}
