@@ -2,15 +2,17 @@
 
 Let an AI agent read and edit boards on a [tldraw office](https://office.tldraw.com) team server **without any app or window open**, as an MCP server.
 
-tldraw office's own agent route works through the desktop app, so an agent can only touch what a person has open on their machine. A tldraw office server also speaks tldraw's live-sync protocol over a websocket, which needs no window. This project is three small pieces on top of that:
+tldraw office's own agent route works through the desktop app, so an agent can only touch what a person has open on their machine (tldraw.com's MCP has the same limit: the board must be open in your browser tab). A tldraw office server also speaks tldraw's live-sync protocol over a websocket, which needs no window, and serves its full web editor. This project builds on both, and aims to offer the same tools as tldraw.com's MCP:
 
 | File | What it is | Where it runs |
 | --- | --- | --- |
 | `auth.mjs` | A sign-in module for the server: keeps your Tailscale sign-in working and adds a bearer-token door for agents | inside the server (its data folder) |
-| `lib.mjs` | A headless sync client: joins a board with the token and gives you the shapes as records | wherever the MCP server runs |
-| `mcp.mjs` | A stdio MCP server with five tools on top of the client | next to the server, launched over ssh or locally |
+| `lib.mjs` | A headless sync client: joins a board with the token and gives you the records | wherever the MCP server runs |
+| `engine.mjs`, `pagelib.mjs`, `ops.mjs` | A headless Chromium running the server's own web editor, and the code that runs inside it (`ops.mjs` is `apply_ops`) | wherever the MCP server runs |
+| `comments.mjs`, `images.mjs` | Comments and images, through the sync client | wherever the MCP server runs |
+| `mcp.mjs` | The stdio MCP server | next to the server, launched over ssh or locally |
 
-> **Unofficial.** Not affiliated with or endorsed by tldraw. tldraw office is closed source and its server and the tldraw packages this uses have their own licences; check them for your use. This was built against server **1.26.0** (tldraw `5.7.0-next.ce65b26bfd08`) and is lightly tested.
+> **Unofficial.** Not affiliated with or endorsed by tldraw. tldraw office is closed source and its server and the tldraw packages this uses have their own licences; check them for your use. This was built against server **1.26.0** (tldraw `5.7.0-next.ce65b26bfd08`).
 
 ## Tools
 
@@ -30,13 +32,48 @@ Tools that use the **real editor** in a headless browser (see "Browser" below), 
 - `get_cluster_screenshot`: a PNG of one or more clusters rendered by the editor (`size` up to 2560, light or dark).
 - `get_board_users`: who is on a board now (live presence: page, selection, cursor).
 - `create_board`, `rename_board`: new boards are allowed automatically (tracked in `created-boards.json`).
+- `apply_ops`: edit a board with a batch of ops, the same op language as tldraw.com's MCP (below).
+- `get_user_state`: a person's page, selection, viewport (page coordinates) and cursor; without `userId`, the most recently active person.
 
-Planned next, to match tldraw.com's MCP: an `apply_ops` batch editor (add, place, connect, label, restyle, resize, remove, untangle, path, duplicate), comments, and images.
+Comments and images (sync client, no browser):
+
+- `read_page_comments`: open threads on a page, most recently active first, 20 at a time (`cursor`, `includeResolved`), with anchor, author and comments; mentions as `@[name](id)`.
+- `write_comment`: reply (`threadId`), or start a thread on a shape (`shapeId`) or at a point (`x`, `y`, `page`). Shown on the board as "<agentName> (agent)". Mention people as `@[name](id)` with ids from `get_board_info`.
+- `add_image`: a PNG, JPEG, GIF or WebP (10 MB max) from an https `url` (fetched by the server; private and local addresses are refused) or from base64 `data`; optional `x`, `y`, `w`, `altText`, `page`. Uploaded to the server's own asset store, so the board does not depend on the url.
+
+### apply_ops
+
+`apply_ops` takes `board`, `ops` (1 to 1000, run in order), and optionally `page`, `runId` and `batchKey`. Each op reports its own result (where shapes went, what was adjusted, warnings); a failing op is undone and the rest still run. +y is down.
+
+| op | does |
+| --- | --- |
+| `add` | a new `label` (text), `note`, `box`, `ellipse` or `shape` (any `geo`) with `text`, at `at` or relative to a `target` (`relation`: above, below, left_of, right_of, inside, centered_on; `gap`; `align`). A box sizes to its text unless given `w`/`h`. |
+| `place` | move a `subject` and/or change its `w`, `h`, `text`, style |
+| `label` | a text label on a shape or `{point}`, optional `arrow`, `side` |
+| `connect` | an arrow bound to two shapes (or points), optional `text`; reusing an arrow's `id` replaces it |
+| `rename` | new text, `fit`: `widen` or `shrink_text` |
+| `restyle` | style fields on `targets`, or copy them `like` another shape |
+| `resize` | `w`/`h` or `scale`, `anchor` top-left or center |
+| `remove` | delete `targets` (only shapes this agent made, unless `allowRemoveAny`) |
+| `untangle` | spread overlapping `targets`; `keepNear` shapes stay put; `maxDistance` |
+| `path` | a polyline or `smooth` curve through page `points`; `closed` makes it fillable |
+| `duplicate` | copy a `subject` to `at` |
+
+Style fields: `color`, `fill`, `dash`, `size`, `font`, `textAlign`, `verticalAlign`. A shape added next to a `target` of its own kind takes the target's style unless given. Shapes are referred to by id, `{text}`, `{description}` (e.g. "blue box deploy"), `{selected: true}` (the selection of the most recently active person on the board) or `{created: "last" | index | "all"}` (shapes made under the same `runId`). A `{text}` or `{description}` that fits several shapes is an error that lists them. A `batchKey` makes a batch run at most once: sending it again returns the first result.
+
+### Differences from tldraw.com's MCP
+
+- Nobody needs the board open. `page` defaults to the first page, and `{selected: true}` / `get_user_state` without `userId` use the most recently active person on the board, since there is no "user you act for".
+- `board` instead of `boardId`; boards must be allowlisted (or created by the agent).
+- `remove` (and replacing an arrow by id) only touches shapes the agent made, unless `allowRemoveAny` is set.
+- No `create_image_upload`: the MCP client usually reaches this server over ssh, so there is no upload URL it could use. Send the file as base64 `data` to `add_image` instead.
+- No `search_boards` (use `list_boards`), `list_workspaces` (one server is one workspace) or `send_feedback` (this is not tldraw's server).
 
 ## Safety model
 
 - **Allowlist.** Only boards named in `config.json` can be read or edited. There is no default.
-- **Delete rule.** An agent can only delete what it made itself.
+- **Delete rule.** An agent can only delete what it made itself (`meta.createdBy`), in `delete_shapes` and in `apply_ops` (`remove`, and replacing an arrow by id). Set `allowRemoveAny: true` to allow removing anything, as tldraw.com's MCP does.
+- **Image urls.** `add_image` fetches only https urls, refuses any that resolve to private, loopback, link-local, carrier-grade NAT (which includes Tailscale) or multicast addresses (checked on the connection itself, and on each redirect), and caps the size at 10 MB. SVG is refused.
 - **The token is a master key for the allowed role.** The agent signs in as a normal editor user, so the token can edit **every** board on the server at the server level; the MCP allowlist only limits this MCP server, not someone holding the token. Keep the token file private (mode 600), and keep the server reachable only by people you trust (for example tailnet-only behind `tailscale serve`).
 - **Local forgery.** With the built-in Tailscale policy, any process on the server machine can send the identity header, because the server trusts loopback. That is true with or without this project.
 - The client validates every record before pushing, so a malformed edit never reaches the server.
@@ -80,11 +117,11 @@ Import or create a scratch board, then:
 node test/mcp-test.mjs <scratch-board-id> <any-other-board-id>
 ```
 
-It creates, edits and deletes a box on the scratch board and checks that the other board and foreign deletes are refused.
+It exercises every tool on the scratch board (about 70 checks, a minute or so): shapes, `apply_ops` (every op, refs, `runId`, `batchKey`, refusals), presence (it joins as a pretend person with a selection), comments, images (one check fetches an image from Wikimedia; set `OFFLINE=1` to skip it), and it creates, renames and deletes one more board. It never writes to the other board, and it leaves its shapes, comments and images on the scratch board, so delete that board afterwards.
 
 ## Browser (for the editor-based tools)
 
-The server serves its full web editor, and `window.editor` is the real tldraw `Editor`. `engine.mjs` starts a headless Chromium (Playwright), signs in with the agent token, opens the board page, and runs code against that editor. It starts on demand, keeps one page per board, runs one call at a time, and closes after `browser.idleSeconds` (default 90) without use. **Memory:** about 650 MB while open; on a 2 GB machine keep the idle time short.
+The server serves its full web editor, and `window.editor` is the real tldraw `Editor`. `engine.mjs` starts a headless Chromium (Playwright), signs in with the agent token, opens the board page, and runs code against that editor. It starts on demand, keeps one page per board, runs one call at a time, and closes after `browser.idleSeconds` (default 90) without use. **Memory:** about 600 to 650 MB (all Chromium processes) while open; on a 2 GB machine keep the idle time short. The browser shows on boards as a user named after `agentName` (with one fixed id, so it does not add a new user to the server each time it starts).
 
 ```sh
 npm install                        # includes playwright-core
@@ -97,13 +134,18 @@ If Chromium's system libraries are missing and you have no root, fetch the `.deb
 
 - The sync adapter in `@tldraw/sync-core` expects a browser: it needs stand-ins for `window`, `document`, `requestAnimationFrame` and `window.devicePixelRatio`, and builds sockets from the global `WebSocket` (see `lib.mjs`).
 - The schema must include `commentSchemaRecords` from `@tldraw/tlschema`; the server has the comment record types and answers `CLIENT_TOO_OLD` without them.
-- New shapes need a valid fractional index (`getIndexAbove` from `@tldraw/utils`) and every prop: copy the props of an existing shape of the same type rather than guessing.
+- New shapes need a valid fractional index (`getIndexAbove` from `@tldraw/utils`) and every prop.
+- Removing shapes with a raw store edit does not remove their bindings (the editor does that for you); remove them yourself, or an arrow later made with the same id picks the old binding up.
+- `ws` in Node can deliver buffered messages after `close()`; the sync adapter asserts that never happens. Drop the message handler when closing (see `lib.mjs`).
+- `TLSyncClient` only sends presence when given a `presenceMode` signal set to `"full"`.
+- A geo shape's `growY` is only recomputed when its text, font or size changes, not its width: after resizing, recompute it (see `regrow` in `ops.mjs`).
+- The web editor (in the headless browser) stores its user in `localStorage` (`tldraw:userPreferences`); a fresh profile makes a new user on the server every launch.
 - Playwright has no `browser.process()`; if you need to be sure Chromium dies with your process, walk the child tree (see `engine.mjs`). Also, `pkill -f <pattern>` run over ssh matches the ssh shell's own command line.
 - A `.tldraw` file's `documents.state` column is a BLOB holding JSON bytes. Storing text makes the server throw on load (relevant if you build files yourself).
 
 ## Config
 
-`config.json` (or the env var in brackets): `url` (`OFFICE_URL`, default `http://127.0.0.1:3333`), `tokenFile` (`OFFICE_AGENT_TOKEN_FILE`), `boards` (`OFFICE_AGENT_BOARDS`, comma separated), `agentName` (`OFFICE_AGENT_NAME`, default `office-agent`; the `createdBy` marker). `OFFICE_AGENT_CONFIG` points at a different config file.
+`config.json` (or the env var in brackets): `url` (`OFFICE_URL`, default `http://127.0.0.1:3333`), `tokenFile` (`OFFICE_AGENT_TOKEN_FILE`), `boards` (`OFFICE_AGENT_BOARDS`, comma separated), `agentName` (`OFFICE_AGENT_NAME`, default `office-agent`; the `createdBy` marker, the default comment author name and the browser's user name), `allowRemoveAny` (`OFFICE_AGENT_ALLOW_REMOVE_ANY`, default false), `browser.libraryPath`, `browser.idleSeconds`. The agent keeps `created-boards.json` and `ops-state.json` (apply_ops runs and batches, kept a week) next to the code. `OFFICE_AGENT_CONFIG` points at a different config file.
 
 ## Licence
 

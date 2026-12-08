@@ -1,7 +1,7 @@
 {
   "name": "tldraw-office-agent",
-  "version": "0.1.0",
-  "description": "Headless agent access to tldraw office server boards: a sign-in module, a sync client and an MCP server.",
+  "version": "0.2.0",
+  "description": "Headless agent access to tldraw office server boards: a sign-in module, a sync client and an MCP server with the tldraw.com MCP tool set.",
   "type": "module",
   "license": "MIT",
   "scripts": {
