@@ -16,13 +16,22 @@ tldraw office's own agent route works through the desktop app, so an agent can o
 
 - `list_boards`: the boards this agent may use (id and name).
 - `read_board`: shapes in compact form. Filter by `type` or by text (`contains`); always returns `total` and counts by type.
-- `update_shape`: change `x`, `y`, `w`, `h`, label `text`, `color`, `fill` of a shape. Only the fields you pass change.
-- `create_box`: add a labelled rectangle, marked `meta.createdBy: <agentName>`.
+- `update_shape`: change `x`, `y`, `w`, `h`, label `text`, `color`, `fill`, text `size` (`s`, `m`, `l`, `xl`), `font` or `align` / `verticalAlign` of a shape. Only the fields you pass change.
+- `create_box`: add a labelled rectangle, marked `meta.createdBy: <agentName>`. Text size defaults to `s`; pass `size`, `font` or `like` (a shape id to copy size and font from).
 - `delete_shapes`: delete shapes **this agent created**. Anything else is refused.
 
 Every tool takes `board` (the board id: the last part of a `/f/<id>` link, or from `list_boards`).
 
-Not done: arrows with bindings, images, screenshots, layout checks, comments. Use tldraw office's own app route when you need those.
+Tools that use the **real editor** in a headless browser (see "Browser" below), modelled on the tldraw.com MCP:
+
+- `get_board_info`: board name, pages (id, name, shape count) and the people on the server (for mentions).
+- `get_page_info`: shape clusters on a page (near each other, in a frame or group, or joined by arrows), largest first, with id, label, keywords, count and page-space bounds.
+- `get_cluster_info`: every shape in one or more clusters, with page position, rotation, parent, props (plain `text` instead of rich text; arrows give page-space ends and what they are bound to) and meta. Pages through large answers with `nextCursor`.
+- `get_cluster_screenshot`: a PNG of one or more clusters rendered by the editor (`size` up to 2560, light or dark).
+- `get_board_users`: who is on a board now (live presence: page, selection, cursor).
+- `create_board`, `rename_board`: new boards are allowed automatically (tracked in `created-boards.json`).
+
+Planned next, to match tldraw.com's MCP: an `apply_ops` batch editor (add, place, connect, label, restyle, resize, remove, untangle, path, duplicate), comments, and images.
 
 ## Safety model
 
@@ -73,11 +82,23 @@ node test/mcp-test.mjs <scratch-board-id> <any-other-board-id>
 
 It creates, edits and deletes a box on the scratch board and checks that the other board and foreign deletes are refused.
 
+## Browser (for the editor-based tools)
+
+The server serves its full web editor, and `window.editor` is the real tldraw `Editor`. `engine.mjs` starts a headless Chromium (Playwright), signs in with the agent token, opens the board page, and runs code against that editor. It starts on demand, keeps one page per board, runs one call at a time, and closes after `browser.idleSeconds` (default 90) without use. **Memory:** about 650 MB while open; on a 2 GB machine keep the idle time short.
+
+```sh
+npm install                        # includes playwright-core
+npx playwright-core install chromium
+```
+
+If Chromium's system libraries are missing and you have no root, fetch the `.deb`s as a normal user and unpack them (no sudo): `apt-get download libatk1.0-0t64 libatspi2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libxrender1 libxi6`, `dpkg -x` each into a folder, and set `"browser": { "libraryPath": "<folder>/usr/lib/aarch64-linux-gnu" }` in `config.json` (check with `ldd` on the headless shell until nothing is "not found"). On Debian with root, `npx playwright-core install-deps chromium` does it.
+
 ## Things that bit me
 
 - The sync adapter in `@tldraw/sync-core` expects a browser: it needs stand-ins for `window`, `document`, `requestAnimationFrame` and `window.devicePixelRatio`, and builds sockets from the global `WebSocket` (see `lib.mjs`).
 - The schema must include `commentSchemaRecords` from `@tldraw/tlschema`; the server has the comment record types and answers `CLIENT_TOO_OLD` without them.
 - New shapes need a valid fractional index (`getIndexAbove` from `@tldraw/utils`) and every prop: copy the props of an existing shape of the same type rather than guessing.
+- Playwright has no `browser.process()`; if you need to be sure Chromium dies with your process, walk the child tree (see `engine.mjs`). Also, `pkill -f <pattern>` run over ssh matches the ssh shell's own command line.
 - A `.tldraw` file's `documents.state` column is a BLOB holding JSON bytes. Storing text makes the server throw on load (relevant if you build files yourself).
 
 ## Config

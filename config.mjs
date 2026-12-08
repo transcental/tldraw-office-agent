@@ -17,6 +17,10 @@ export function loadConfig() {
 		tokenFile: expand(process.env.OFFICE_AGENT_TOKEN_FILE ?? file.tokenFile ?? "~/.config/office-agent/token"),
 		boards: (process.env.OFFICE_AGENT_BOARDS ? process.env.OFFICE_AGENT_BOARDS.split(",") : (file.boards ?? [])).map((s) => s.trim()).filter(Boolean),
 		agentName: process.env.OFFICE_AGENT_NAME ?? file.agentName ?? "office-agent",
+		// Headless browser (for the tools that need the real editor): libraryPath is only needed when Chromium's system
+		// libraries are not installed system-wide; idleSeconds closes the browser after that long without use.
+		browser: { libraryPath: file.browser?.libraryPath, idleSeconds: file.browser?.idleSeconds ?? 90 },
+		createdFile: join(here, "created-boards.json"),   // boards this agent created: allowed without listing them in config
 	}
 	if (!cfg.boards.length) throw new Error('No boards allowed: set "boards" in config.json or OFFICE_AGENT_BOARDS (comma-separated board ids).')
 	cfg.token = readFileSync(cfg.tokenFile, "utf8").trim()

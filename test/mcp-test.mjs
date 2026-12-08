@@ -22,7 +22,9 @@ const list = await call("list_boards", {}); check("list_boards shows only the al
 const read = await call("read_board", { board: TEST, limit: 1 }); check("read_board returns counts", !read.err && /"total"/.test(read.text), read.text)
 const made = await call("create_box", { board: TEST, x: 100, y: -400, text: "MCP made this", color: "blue" })
 const id = /"id": "(shape:agent-[a-z0-9]+)"/.exec(made.text)?.[1]; check("create_box", !made.err && !!id, made.text)
+check("create_box defaults to the small status-box text size", /"size": "s"/.test(made.text), made.text)
 const upd = await call("update_shape", { board: TEST, shapeId: id, text: "MCP edited this", x: 140 }); check("update_shape", !upd.err && upd.text.includes("MCP edited this"), upd.text)
+const big = await call("update_shape", { board: TEST, shapeId: id, size: "l", font: "sans" }); check("update_shape sets text size and font", !big.err && /"size": "l"/.test(big.text) && /"font": "sans"/.test(big.text), big.text)
 const back = await call("read_board", { board: TEST, contains: "MCP edited", limit: 3 }); check("a fresh read sees the edit", back.text.includes(id), back.text)
 const first = JSON.parse((await call("read_board", { board: TEST, limit: 1 })).text).shapes?.[0]?.id
 const other = await call("delete_shapes", { board: TEST, shapeIds: [first] }); check("deleting a shape the agent did not make is refused", other.err, other.text)
