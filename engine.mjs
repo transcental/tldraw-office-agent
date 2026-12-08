@@ -6,17 +6,26 @@ import { execSync } from "node:child_process"
 import { homedir } from "node:os"
 import { loadConfig } from "./config.mjs"
 import { installAgentLib } from "./pagelib.mjs"
+import { installOpsLib } from "./ops.mjs"
 
 const cfg = loadConfig()
 const expand = (p) => p.replace(/^~(?=\/|$)/, homedir())
 let browser = null, context = null, idleTimer = null, chain = Promise.resolve()
 const pages = new Map()
+// The web editor keeps its user (id, name) in localStorage and a fresh browser profile would invent a new user on
+// every launch; give it one stable identity instead, so it shows on the board under the agent's name.
+export const browserUserId = "agent-" + cfg.agentName.replace(/[^A-Za-z0-9_-]/g, "-")
 
 async function ensureBrowser() {
 	if (browser?.isConnected()) return
 	const lib = cfg.browser?.libraryPath ? expand(cfg.browser.libraryPath) : null
 	browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"], env: { ...process.env, ...(lib ? { LD_LIBRARY_PATH: lib + (process.env.LD_LIBRARY_PATH ? ":" + process.env.LD_LIBRARY_PATH : "") } : {}) } })
 	context = await browser.newContext({ extraHTTPHeaders: { authorization: "Bearer " + cfg.token }, viewport: { width: 1600, height: 1000 }, colorScheme: "light" })
+	await context.addInitScript(({ id, name }) => {
+		const key = "tldraw:userPreferences"
+		let cur = {}; try { cur = JSON.parse(localStorage.getItem(key) ?? "{}") ?? {} } catch {}
+		localStorage.setItem(key, JSON.stringify({ ...cur, editor: { ...(cur.editor ?? {}), id, name, color: "#7B66DC" } }))
+	}, { id: browserUserId, name: cfg.agentName })
 	pages.clear()
 }
 
@@ -34,6 +43,7 @@ async function openPage(boardId) {
 		await new Promise((r) => setTimeout(r, 400))
 	}
 	await page.evaluate(installAgentLib)
+	await page.evaluate(installOpsLib)
 	pages.set(boardId, page)
 	return page
 }

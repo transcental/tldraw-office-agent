@@ -21,6 +21,9 @@ export function loadConfig() {
 		// libraries are not installed system-wide; idleSeconds closes the browser after that long without use.
 		browser: { libraryPath: file.browser?.libraryPath, idleSeconds: file.browser?.idleSeconds ?? 90 },
 		createdFile: join(here, "created-boards.json"),   // boards this agent created: allowed without listing them in config
+		stateFile: join(here, "ops-state.json"),          // apply_ops runIds and batchKeys, so they survive restarts
+		// apply_ops `remove` (and replacing an arrow by id) only touches shapes this agent made, unless this is true.
+		allowRemoveAny: (process.env.OFFICE_AGENT_ALLOW_REMOVE_ANY ?? String(file.allowRemoveAny ?? false)) === "true",
 	}
 	if (!cfg.boards.length) throw new Error('No boards allowed: set "boards" in config.json or OFFICE_AGENT_BOARDS (comma-separated board ids).')
 	cfg.token = readFileSync(cfg.tokenFile, "utf8").trim()
