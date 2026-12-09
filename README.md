@@ -11,6 +11,7 @@ tldraw office's own agent route works through the desktop app, so an agent can o
 | `engine.mjs`, `pagelib.mjs`, `ops.mjs` | A headless Chromium running the server's own web editor, and the code that runs inside it (`ops.mjs` is `apply_ops`) | wherever the MCP server runs |
 | `comments.mjs`, `images.mjs` | Comments and images, through the sync client | wherever the MCP server runs |
 | `mcp.mjs` | The stdio MCP server | next to the server, launched over ssh or locally |
+| `cli.mjs` | The same tools from a shell (for sessions that did not load the MCP server) | next to `mcp.mjs` |
 
 > **Unofficial.** Not affiliated with or endorsed by tldraw. tldraw office is closed source and its server and the tldraw packages this uses have their own licences; check them for your use. This was built against server **1.26.0** (tldraw `5.7.0-next.ce65b26bfd08`).
 
@@ -108,6 +109,17 @@ Run it where it can reach the server's websocket (the same machine is simplest, 
 claude mcp add --scope user office-boards -- ssh -T your-server "cd /path/to/tldraw-office-agent && exec node --disable-warning=ExperimentalWarning mcp.mjs"
 # or locally: claude mcp add --scope user office-boards -- node /path/to/mcp.mjs
 ```
+
+A Claude Code (or other) session only loads MCP servers when it starts, so a session that was already running when you registered this one will not have the tools. Such an agent (or any script) can use the same tools from a shell with `cli.mjs`, which runs `mcp.mjs` and calls the tools through a real MCP client:
+
+```sh
+node cli.mjs --list                                    # tools and descriptions
+node cli.mjs read_board '{"board":"<id>","limit":1}'   # one call; args may also come on stdin
+node cli.mjs batch < calls.json                        # [["tool",{args}],...] in one session (the browser starts once)
+ssh your-server 'cd /path/to/tldraw-office-agent && node cli.mjs apply_ops' < args.json
+```
+
+Output is JSON (`isError`, `text`, `images` as base64 PNG), one object per call; the exit code is 1 if any call failed.
 
 ### 4. Test it (on a throwaway board)
 
