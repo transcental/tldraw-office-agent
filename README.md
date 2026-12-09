@@ -157,7 +157,7 @@ If Chromium's system libraries are missing and you have no root, fetch the `.deb
 
 ## Config
 
-`config.json` (or the env var in brackets): `url` (`OFFICE_URL`, default `http://127.0.0.1:3333`), `tokenFile` (`OFFICE_AGENT_TOKEN_FILE`), `boards` (`OFFICE_AGENT_BOARDS`, comma separated), `agentName` (`OFFICE_AGENT_NAME`, default `office-agent`; the `createdBy` marker, the default comment author name and the browser's user name), `allowRemoveAny` (`OFFICE_AGENT_ALLOW_REMOVE_ANY`, default false), `browser.libraryPath`, `browser.idleSeconds`. The agent keeps `created-boards.json` and `ops-state.json` (apply_ops runs and batches, kept a week) next to the code. `OFFICE_AGENT_CONFIG` points at a different config file.
+`config.json` (or the env var in brackets): `url` (`OFFICE_URL`, default `http://127.0.0.1:3333`), `tokenFile` (`OFFICE_AGENT_TOKEN_FILE`), `boards` (`OFFICE_AGENT_BOARDS`, comma separated), `agentName` (`OFFICE_AGENT_NAME`, default `office-agent`; the `createdBy` marker, the default comment author name and the browser's user name), `allowRemoveAny` (`OFFICE_AGENT_ALLOW_REMOVE_ANY`, default false), `browser.libraryPath`, `browser.idleSeconds`. The agent keeps `created-boards.json` and `ops-state.json` (apply_ops runs and batches, kept a week) next to the code, or in `stateDir` (`OFFICE_AGENT_STATE_DIR`); the test uses a temporary one so it never touches a live agent's. Only one headless browser runs per machine at a time (a lock file in the temp folder); a second process waits up to `browser.waitSeconds` (180). `OFFICE_AGENT_CONFIG` points at a different config file.
 
 ## Licence
 

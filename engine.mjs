@@ -3,7 +3,9 @@
 // closed after a period of no use (Chromium is heavy on a small machine).
 import { chromium } from "playwright-core"
 import { execSync } from "node:child_process"
-import { homedir } from "node:os"
+import { openSync, writeSync, closeSync, readFileSync, unlinkSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
 import { loadConfig } from "./config.mjs"
 import { installAgentLib } from "./pagelib.mjs"
 import { installOpsLib } from "./ops.mjs"
@@ -16,8 +18,31 @@ const pages = new Map()
 // every launch; give it one stable identity instead, so it shows on the board under the agent's name.
 export const browserUserId = "agent-" + cfg.agentName.replace(/[^A-Za-z0-9_-]/g, "-")
 
+// One headless browser per MACHINE, not per process: each MCP session and each cli.mjs call is its own process, and
+// two Chromiums (about 600 MB each) do not fit beside the server on a small machine. A lock file holding the owner's
+// pid makes other processes wait; a lock left by a dead process is taken over.
+const LOCK = join(tmpdir(), "office-agent-browser.lock")
+let haveLock = false
+async function lockBrowser() {
+	const t0 = Date.now()
+	for (;;) {
+		try { const fd = openSync(LOCK, "wx", 0o600); writeSync(fd, String(process.pid)); closeSync(fd); haveLock = true; return } catch (e) { if (e.code !== "EEXIST") throw e }
+		let owner = 0; try { owner = Number(readFileSync(LOCK, "utf8")) } catch {}
+		let alive = false; try { if (owner) { process.kill(owner, 0); alive = true } } catch (e) { alive = e.code === "EPERM" }
+		if (!alive) { try { unlinkSync(LOCK) } catch {} continue }
+		if (Date.now() - t0 > (cfg.browser?.waitSeconds ?? 180) * 1000) throw new Error("another agent on this machine is using the headless browser (only one runs at a time, to save memory); try again in a minute")
+		await new Promise((r) => setTimeout(r, 1000))
+	}
+}
+function unlockBrowser() {
+	if (!haveLock) return
+	haveLock = false
+	try { if (Number(readFileSync(LOCK, "utf8")) === process.pid) unlinkSync(LOCK) } catch {}
+}
+
 async function ensureBrowser() {
 	if (browser?.isConnected()) return
+	if (!haveLock) await lockBrowser()
 	const lib = cfg.browser?.libraryPath ? expand(cfg.browser.libraryPath) : null
 	browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"], env: { ...process.env, ...(lib ? { LD_LIBRARY_PATH: lib + (process.env.LD_LIBRARY_PATH ? ":" + process.env.LD_LIBRARY_PATH : "") } : {}) } })
 	context = await browser.newContext({ extraHTTPHeaders: { authorization: "Bearer " + cfg.token }, viewport: { width: 1600, height: 1000 }, colorScheme: "light" })
@@ -61,12 +86,12 @@ export function withBoardPage(boardId, fn) {
 	}
 	const result = chain.then(run, run); chain = result.catch(() => {}); return result
 }
-export async function closeBrowser() { try { await browser?.close() } catch {} browser = null; context = null; pages.clear() }
+export async function closeBrowser() { try { await browser?.close() } catch {} browser = null; context = null; pages.clear(); unlockBrowser() }
 
 // Never leave Chromium behind: kill it when this process exits, is signalled, or its parent (the MCP client) goes away.
 // (Playwright has no browser.process(), so find Chromium by walking this process's children.)
 const descendants = (pid) => { const out = []; try { for (const k of execSync(`pgrep -P ${pid}`, { encoding: "utf8" }).split(/\s+/).filter(Boolean).map(Number)) out.push(...descendants(k), k) } catch {} return out }
-const killNow = () => { for (const pid of descendants(process.pid)) { try { process.kill(pid, "SIGKILL") } catch {} } }
+const killNow = () => { for (const pid of descendants(process.pid)) { try { process.kill(pid, "SIGKILL") } catch {} } unlockBrowser() }
 process.on("exit", killNow)
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => { killNow(); process.exit(0) })
 process.stdin.on("close", () => { killNow(); process.exit(0) })

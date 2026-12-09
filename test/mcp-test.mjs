@@ -5,7 +5,7 @@
 // OFFLINE=1 skips the one check that fetches an image from the internet.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { readFileSync, writeFileSync, existsSync } from "node:fs"
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -15,6 +15,8 @@ const [TEST, OTHER] = process.argv.slice(2)
 if (!TEST || !OTHER) { console.error("usage: node test/mcp-test.mjs <throwaway-board-id> <other-board-id>"); process.exit(2) }
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 process.env.OFFICE_AGENT_BOARDS = TEST
+// keep this run's created-boards.json and ops-state.json apart from the live agent's (they sit beside the code)
+process.env.OFFICE_AGENT_STATE_DIR = mkdtempSync(join(tmpdir(), "office-agent-test-"))
 const { openBoard, shapes, sleep, httpFetch, cfg } = await import("../lib.mjs")
 const { InstancePresenceRecordType } = await import("@tldraw/tlschema")
 
@@ -272,4 +274,4 @@ if (nb.json?.boardId) {
 
 // tidy the planted shape (not the agent's, so the tools cannot remove it)
 { const b = await openBoard(TEST); b.store.remove([foreign, "shape:test-inframe", "shape:test-locked"]); await sleep(1500); b.close() }
-await c.close(); console.log(failed ? `${failed} FAILED, ${passed} passed` : `all ${passed} passed`); process.exit(failed ? 1 : 0)
+await c.close(); rmSync(process.env.OFFICE_AGENT_STATE_DIR, { recursive: true, force: true }); console.log(failed ? `${failed} FAILED, ${passed} passed` : `all ${passed} passed`); process.exit(failed ? 1 : 0)

@@ -12,6 +12,7 @@ const expand = (p) => p.replace(/^~(?=\/|$)/, homedir())
 export function loadConfig() {
 	const path = process.env.OFFICE_AGENT_CONFIG ?? join(here, "config.json")
 	const file = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}
+	const stateDir = expand(process.env.OFFICE_AGENT_STATE_DIR ?? file.stateDir ?? here)   // where the two files below live
 	const cfg = {
 		url: process.env.OFFICE_URL ?? file.url ?? "http://127.0.0.1:3333",
 		tokenFile: expand(process.env.OFFICE_AGENT_TOKEN_FILE ?? file.tokenFile ?? "~/.config/office-agent/token"),
@@ -20,8 +21,8 @@ export function loadConfig() {
 		// Headless browser (for the tools that need the real editor): libraryPath is only needed when Chromium's system
 		// libraries are not installed system-wide; idleSeconds closes the browser after that long without use.
 		browser: { libraryPath: file.browser?.libraryPath, idleSeconds: file.browser?.idleSeconds ?? 90 },
-		createdFile: join(here, "created-boards.json"),   // boards this agent created: allowed without listing them in config
-		stateFile: join(here, "ops-state.json"),          // apply_ops runIds and batchKeys, so they survive restarts
+		createdFile: join(stateDir, "created-boards.json"),   // boards this agent created: allowed without listing them in config
+		stateFile: join(stateDir, "ops-state.json"),          // apply_ops runIds and batchKeys, so they survive restarts
 		// apply_ops `remove` (and replacing an arrow by id) only touches shapes this agent made, unless this is true.
 		allowRemoveAny: (process.env.OFFICE_AGENT_ALLOW_REMOVE_ANY ?? String(file.allowRemoveAny ?? false)) === "true",
 	}
