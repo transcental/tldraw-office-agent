@@ -70,6 +70,10 @@ Style fields: `color`, `fill`, `dash`, `size`, `font`, `textAlign`, `verticalAli
 - No `create_image_upload`: the MCP client usually reaches this server over ssh, so there is no upload URL it could use. Send the file as base64 `data` to `add_image` instead.
 - No `search_boards` (use `list_boards`), `list_workspaces` (one server is one workspace) or `send_feedback` (this is not tldraw's server).
 
+## Exposing the server publicly behind Cloudflare Access (optional)
+
+`auth.mjs` has a third sign-in door for requests that arrive through Cloudflare (Tunnel or proxied DNS) with Cloudflare Access in front. Put `cf-access.mjs` next to `auth.mjs` in the server's data folder, and create `access.json` (path set at the top of `auth.mjs`): `{"teamDomain": "<team>.cloudflareaccess.com", "aud": "<the Access application's AUD tag>", "allow": ["you@example.com"]}`. A request is treated as coming through Cloudflare if it carries any `cf-*` header; on that path **only** a valid `Cf-Access-Jwt-Assertion` is accepted (signature, issuer, audience, expiry) and the email must also be in `allow`. Tailscale headers and the agent token are ignored there, so a person who gets through Access cannot impersonate a Tailscale user or use the agent token. Users sign in as `cloudflare:<email>`; add that id to `auth.admins` for admins. Set the server's `origin` to the public https address. `node test/cf-access-test.mjs` runs an offline test of the token check.
+
 ## Safety model
 
 - **Allowlist.** Only boards named in `config.json` can be read or edited. There is no default.
