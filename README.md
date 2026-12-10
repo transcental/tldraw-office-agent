@@ -12,6 +12,7 @@ tldraw office's own agent route works through the desktop app, so an agent can o
 | `comments.mjs`, `images.mjs` | Comments and images, through the sync client | wherever the MCP server runs |
 | `mcp.mjs` | The stdio MCP server | next to the server, launched over ssh or locally |
 | `cli.mjs` | The same tools from a shell (for sessions that did not load the MCP server) | next to `mcp.mjs` |
+| `put-records.mjs` | Add exact records (shapes with their ids and props, their bindings and images) from a `.tldr` file to a board, additive only | next to `mcp.mjs` |
 
 > **Unofficial.** Not affiliated with or endorsed by tldraw. tldraw office is closed source and its server and the tldraw packages this uses have their own licences; check them for your use. This was built against server **1.26.0** (tldraw `5.7.0-next.ce65b26bfd08`).
 
@@ -124,6 +125,13 @@ ssh your-server 'cd /path/to/tldraw-office-agent && node cli.mjs apply_ops' < ar
 ```
 
 Output is JSON (`isError`, `text`, `images` as base64 PNG), one object per call; the exit code is 1 if any call failed.
+
+To merge content from another board exactly (same ids, props, freehand strokes), which the editing tools cannot do because they make new shapes, use `put-records.mjs` with a `.tldr` file on stdin. It migrates the records to the server's schema, adds the chosen shapes with the bindings between them and the images they use (moving inline `data:` images into the server's asset store), refuses any id the board already has (or `--skip-existing`), keeps original indices unless they clash, validates everything before writing, and reads back afterwards. Start with `--dry-run`:
+
+```sh
+node put-records.mjs <board> --ids shape:a,shape:b --dry-run < other.tldr
+node put-records.mjs <board> --ids-file ids.txt < other.tldr        # or --all
+```
 
 ### 4. Test it (on a throwaway board)
 
