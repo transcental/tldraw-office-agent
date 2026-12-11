@@ -71,9 +71,11 @@ Style fields: `color`, `fill`, `dash`, `size`, `font`, `textAlign`, `verticalAli
 - No `create_image_upload`: the MCP client usually reaches this server over ssh, so there is no upload URL it could use. Send the file as base64 `data` to `add_image` instead.
 - No `search_boards` (use `list_boards`), `list_workspaces` (one server is one workspace) or `send_feedback` (this is not tldraw's server).
 
-## Exposing the server publicly behind Cloudflare Access (optional)
+## Sign-in: Google for people, a token for agents
 
-`auth.mjs` has a third sign-in door for requests that arrive through Cloudflare (Tunnel or proxied DNS) with Cloudflare Access in front. Put `cf-access.mjs` next to `auth.mjs` in the server's data folder, and create `access.json` (path set at the top of `auth.mjs`): `{"teamDomain": "<team>.cloudflareaccess.com", "aud": "<the Access application's AUD tag>", "allow": ["you@example.com"]}`. A request is treated as coming through Cloudflare if it carries any `cf-*` header; on that path **only** a valid `Cf-Access-Jwt-Assertion` is accepted (signature, issuer, audience, expiry) and the email must also be in `allow`. Tailscale headers and the agent token are ignored there, so a person who gets through Access cannot impersonate a Tailscale user or use the agent token. Users sign in as `cloudflare:<email>`; add that id to `auth.admins` for admins. Set the server's `origin` to the public https address. `node test/cf-access-test.mjs` runs an offline test of the token check.
+`auth.mjs` (with `google-signin.mjs` next to it in the server's data folder) signs people in with Google (OpenID Connect, authorization code with PKCE, state bound to a cookie, nonce, ID token checked against Google's keys, verified email required) and admits only emails in `allow.json` (`{"allow": ["you@example.com"]}`, read on every request). Users are `google:<email>`; put that id in `auth.admins` for admins. Create a Google OAuth web client with the redirect URI `<origin>/auth/callback` and put `{"clientId", "clientSecret"}` in `google.json` (mode 600). Paths are set at the top of `auth.mjs`.
+
+Two other doors stay for things that can't do a browser sign-in: the agent's bearer token, and Tailscale identity headers from loopback (behind `tailscale serve`) for logins on the allow list, which sign in as the same `google:<email>` user. Requests that arrive through Cloudflare (any `cf-*` header) only get the Google sign-in, so the token and Tailscale headers can't be used from the internet. `node test/google-signin-test.mjs` runs an offline test of the flow (forged, replayed and mismatched cases included).
 
 ## Safety model
 
